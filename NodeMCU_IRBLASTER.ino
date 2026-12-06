@@ -1,7 +1,17 @@
-#include <IRremoteESP8266.h>// https://github.com/markszabo/IRremoteESP8266
+#include <IRremoteESP8266.h>// https://github.com/crankyoldgit/IRremoteESP8266
+#if defined(__has_include)
+  #if __has_include(<IRsend.h>)
+    #include <IRsend.h>
+    #include <IRrecv.h>
+    #include <IRutils.h>
+  #endif
+#endif
 #include <ESP8266WiFi.h>    // https://github.com/esp8266/Arduino
-#include <WiFiManager.h>    // https://github.com/tzapu/WiFiManager
-#include <PubSubClient.h>   // https://github.com/knolleary/pubsubclient/releases/tag/v2.6
+#include <WiFiManager.h>    // https://github.com/tzapu/WiFiManager (>= 0.12.0)
+#ifndef MQTT_MAX_PACKET_SIZE
+#define MQTT_MAX_PACKET_SIZE 512
+#endif
+#include <PubSubClient.h>   // https://github.com/knolleary/pubsubclient (>= v2.6)
 #include <ArduinoJson.h>    // https://github.com/bblanchon/ArduinoJson
 #include <Ticker.h>
 #include <EEPROM.h>
@@ -10,20 +20,29 @@
 
 void callback(char* p_topic, byte* p_payload, unsigned int p_length) {
   int i = 0;
-  unsigned long IRcode;
   char message_buff[MQTT_MAX_PACKET_SIZE];
     
   // if recieved a correct topic message.
   if (String(MQTT_SEND_IR).equals(p_topic)) {
     
-    for(i=0; i<p_length; i++) { message_buff[i] = p_payload[i]; }
-    message_buff[i] = '\0';
+    unsigned int copy_len = (p_length < sizeof(message_buff) - 1) ? p_length : (sizeof(message_buff) - 1);
+    for (unsigned int j = 0; j < copy_len; j++) { message_buff[j] = (char)p_payload[j]; }
+    message_buff[copy_len] = '\0';
 
     //Convert Payload to JSON Object
-    StaticJsonBuffer<1000> jsonBuffer; 
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+    JsonDocument root;
+    DeserializationError jsonError = deserializeJson(root, message_buff);
+    if (jsonError) {
+#elif ARDUINOJSON_VERSION_MAJOR >= 6
+    StaticJsonDocument<1000> root;
+    DeserializationError jsonError = deserializeJson(root, message_buff);
+    if (jsonError) {
+#else
+    StaticJsonBuffer<1000> jsonBuffer;
     JsonObject& root = jsonBuffer.parseObject(message_buff);
-        
-    if (!root.success())  {
+    if (!root.success()) {
+#endif
       Serial.println("parseObject() failed");
       DEBUG_PRINTLN(message_buff);  
     }else{
@@ -33,7 +52,11 @@ void callback(char* p_topic, byte* p_payload, unsigned int p_length) {
       String STR_HEXCODE                = root["IR_HEX"].as<String>();
       int index=0;
       int secondindex=0;
-      for(i=1; i<CHAR_IR_RAW_DATA_LENGTH.toInt(); i++) { //nombre d'element dans le tableau initial
+      int rawLen = CHAR_IR_RAW_DATA_LENGTH.toInt();
+      if (rawLen > 500) {
+        rawLen = 500;
+      }
+      for(i=1; i<rawLen; i++) { //nombre d'element dans le tableau initial
           secondindex=CHAR_IR_RAW_DATA.indexOf("-",index);
           String temp=CHAR_IR_RAW_DATA.substring(index,secondindex);
           index=secondindex+1;
@@ -41,8 +64,8 @@ void callback(char* p_topic, byte* p_payload, unsigned int p_length) {
       }
 
       if (CHAR_IR_PROTOCOL=="UNKNOWN" || CHAR_IR_PROTOCOL=="SHARP" ||CHAR_IR_PROTOCOL=="JVC" ||CHAR_IR_PROTOCOL=="SANYO" ||CHAR_IR_PROTOCOL=="MITSUBISHI" ||CHAR_IR_PROTOCOL=="LG" ||CHAR_IR_PROTOCOL=="PANASONIC") {
-         DEBUG_PRINTLN("USE RAW DATA to send");  
-         irsend.sendRaw (IR_RAW_DATA,CHAR_IR_RAW_DATA_LENGTH.toInt(),38);
+         DEBUG_PRINTLN("USE RAW DATA to send");
+         irsend.sendRaw (IR_RAW_DATA,rawLen,38);
       }else{
          DEBUG_PRINTLN("Will try to USE HEXCODE to send "); 
          if (STR_HEXCODE.substring(0,2) == "0x"){ 
@@ -162,7 +185,7 @@ void loop() {
        IR_GET_RAW_DATA+=String(results.rawbuf[i])+"-";
     }
     
-    sprintf(CHAR_GET_IR_HEXCODE,"0x%X",results.value); // Prepare for MQTT
+    snprintf(CHAR_GET_IR_HEXCODE, sizeof(CHAR_GET_IR_HEXCODE), "0x%llX", (unsigned long long)results.value); // Prepare for MQTT
     IR_GET_HEXCODE=String(CHAR_GET_IR_HEXCODE);
 
     switch (results.decode_type) {

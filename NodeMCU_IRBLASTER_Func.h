@@ -1,3 +1,7 @@
+#ifndef USECPERTICK
+#define USECPERTICK kRawTick
+#endif
+
 IRsend irsend(SEND_PIN);
 IRrecv irrecv(RECV_PIN);
 decode_results results;
@@ -16,7 +20,7 @@ char              MQTT_SEND_IR[STRUCT_CHAR_ARRAY_SIZE]              = {0};
 int               bits;
 String            decode_type;                                  // Protocol for IR analyse
 String            CHAR_GET_IR_PROTOCOL;                         // Protocol From MQTT
-unsigned int      IR_RAW_DATA[500]={0};                     // DataSet which contain RAWdata of IR
+uint16_t          IR_RAW_DATA[500]                                = {0};                     // DataSet which contain RAWdata of IR
 char              CHAR_GET_IR_HEXCODE[STRUCT_CHAR_ARRAY_SIZE]       = {0}; //HEXCODE
 String            IR_GET_HEXCODE;
 unsigned long     uli_HEXCODE;
@@ -50,6 +54,7 @@ void saveConfigCallback () { // callback notifying us of the need to save config
 }
 
 void configModeCallback (WiFiManager *myWiFiManager) {
+  (void)myWiFiManager;
 }
 
 void buttonStateChangedISR() {
@@ -57,7 +62,7 @@ void buttonStateChangedISR() {
 }
 
 unsigned long hex2int(char *a, unsigned int len){
-   int i;
+   unsigned int i;
    unsigned long val = 0;
 
    for(i=0;i<len;i++)
@@ -71,12 +76,16 @@ unsigned long hex2int(char *a, unsigned int len){
 void  ircode (decode_results *results){
   // Panasonic has an Address
   if (results->decode_type == PANASONIC) {
+#ifdef RAWTICK
+    Serial.print(results->address, HEX);
+#else
     Serial.print(results->panasonicAddress, HEX);
+#endif
     Serial.print(":");
   }
 
   // Print Code
-  Serial.print(results->value, HEX);
+  Serial.print((unsigned long)results->value, HEX);
 }
 
 void  encoding (decode_results *results){
@@ -185,13 +194,17 @@ void  dumpCode (decode_results *results){
     // Some protocols have an address
     if (results->decode_type == PANASONIC) {
       Serial.print("unsigned int  addr = 0x");
+#ifdef RAWTICK
+      Serial.print(results->address, HEX);
+#else
       Serial.print(results->panasonicAddress, HEX);
+#endif
       Serial.println(";");
     }
 
     // All protocols have data
     Serial.print("unsigned int  data = 0x");
-    Serial.print(results->value, HEX);
+    Serial.print((unsigned long)results->value, HEX);
     Serial.println(";");
   }
 }
@@ -214,6 +227,14 @@ void verifyFingerprint() {
   DEBUG_PRINT(F("INFO: Connecting to "));
   DEBUG_PRINTLN(settings.mqttServer);
 
+#ifdef wificlientbearssl_h
+  wifiClient.setFingerprint(fingerprint);
+  if (!wifiClient.connect(settings.mqttServer, atoi(settings.mqttPort))) {
+    DEBUG_PRINTLN(F("ERROR: Connection failed or insecure! Halting execution"));
+    reset();
+  }
+  DEBUG_PRINTLN(F("INFO: Connection secure"));
+#else
   if (!wifiClient.connect(settings.mqttServer, atoi(settings.mqttPort))) {
     DEBUG_PRINTLN(F("ERROR: Connection failed. Halting execution"));
     reset();
@@ -225,6 +246,7 @@ void verifyFingerprint() {
     DEBUG_PRINTLN(F("ERROR: Connection insecure! Halting execution"));
     reset();
   }
+#endif
 }
 
 void sendIRfromHEX(String CHAR_IR_PROTOCOL){
